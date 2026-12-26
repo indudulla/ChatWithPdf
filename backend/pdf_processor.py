@@ -1,9 +1,24 @@
-from sentence_transformers import SentenceTransformer
-import faiss
+import os
 import numpy as np
+import faiss
 
-# Load pretrained embedding model
-model = SentenceTransformer("all-MiniLM-L6-v2")
+from dotenv import load_dotenv
+from google import genai
+from google.genai import types
+
+
+load_dotenv()
+
+api_key = os.getenv("GEMINI_API_KEY")
+
+if not api_key:
+    raise ValueError("GEMINI_API_KEY not found.")
+
+client = genai.Client(api_key=api_key)
+
+EMBEDDING_MODEL = "gemini-embedding-001"
+EMBEDDING_DIMENSION = 768
+BATCH_SIZE = 50
 
 
 def split_text(pages, chunk_size=180, overlap=40):
@@ -13,9 +28,7 @@ def split_text(pages, chunk_size=180, overlap=40):
         text = page["text"]
         page_number = page["page"]
 
-        # Split into words instead of cutting through sentences
         words = text.split()
-
         start = 0
 
         while start < len(words):
@@ -34,22 +47,51 @@ def split_text(pages, chunk_size=180, overlap=40):
     return chunks
 
 
+def normalize_embeddings(embeddings):
+    embeddings = np.array(embeddings, dtype="float32")
+
+    norms = np.linalg.norm(
+        embeddings,
+        axis=1,
+        keepdims=True
+    )
+
+    norms[norms == 0] = 1.0
+
+    return embeddings / norms
+
+
 def create_embeddings(chunks):
     texts = [chunk["text"] for chunk in chunks]
 
-    embeddings = model.encode(
-        texts,
-        normalize_embeddings=True,
-        convert_to_numpy=True
-    )
+    if not texts:
+        raise ValueError("No text chunks available.")
 
-    return np.array(embeddings, dtype="float32")
+    all_embeddings = []
+
+    # Generate document embeddings in batches
+    for start in range(0, len(texts), BATCH_SIZE):
+
+        batch = texts[start:start + BATCH_SIZE]
+
+        response = client.models.embed_content(
+            model=EMBEDDING_MODEL,
+            contents=batch,
+            config=types.EmbedContentConfig(
+                task_type="RETRIEVAL_DOCUMENT",
+                output_dimensionality=EMBEDDING_DIMENSION
+            )
+        )
+
+        for embedding in response.embeddings:
+            all_embeddings.append(embedding.values)
+
+    return normalize_embeddings(all_embeddings)
 
 
 def create_faiss_index(embeddings):
     dimension = embeddings.shape[1]
 
-    # Inner product on normalized vectors = cosine similarity
     index = faiss.IndexFlatIP(dimension)
 
     index.add(embeddings)
@@ -62,23 +104,23 @@ def search_chunks(question, index, chunks, top_k=5):
     if index is None or index.ntotal == 0:
         return []
 
-    # Generate normalized question embedding
-    question_embedding = model.encode(
-        [question],
-        normalize_embeddings=True,
-        convert_to_numpy=True
+    response = client.models.embed_content(
+        model=EMBEDDING_MODEL,
+        contents=question,
+        config=types.EmbedContentConfig(
+            task_type="RETRIEVAL_QUERY",
+            output_dimensionality=EMBEDDING_DIMENSION
+        )
     )
 
-    question_embedding = np.array(
-        question_embedding,
-        dtype="float32"
-    )
+    query_embedding = normalize_embeddings([
+        response.embeddings[0].values
+    ])
 
-    # Retrieve the most relevant chunks
     actual_k = min(top_k, index.ntotal)
 
     scores, indices = index.search(
-        question_embedding,
+        query_embedding,
         actual_k
     )
 
