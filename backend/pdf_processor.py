@@ -6,19 +6,22 @@ import numpy as np
 model = SentenceTransformer("all-MiniLM-L6-v2")
 
 
-def split_text(pages, chunk_size=500, overlap=100):
+def split_text(pages, chunk_size=180, overlap=40):
     chunks = []
 
     for page in pages:
         text = page["text"]
         page_number = page["page"]
 
+        # Split into words instead of cutting through sentences
+        words = text.split()
+
         start = 0
 
-        while start < len(text):
+        while start < len(words):
             end = start + chunk_size
 
-            chunk = text[start:end].strip()
+            chunk = " ".join(words[start:end]).strip()
 
             if chunk:
                 chunks.append({
@@ -34,7 +37,11 @@ def split_text(pages, chunk_size=500, overlap=100):
 def create_embeddings(chunks):
     texts = [chunk["text"] for chunk in chunks]
 
-    embeddings = model.encode(texts)
+    embeddings = model.encode(
+        texts,
+        normalize_embeddings=True,
+        convert_to_numpy=True
+    )
 
     return np.array(embeddings, dtype="float32")
 
@@ -42,21 +49,38 @@ def create_embeddings(chunks):
 def create_faiss_index(embeddings):
     dimension = embeddings.shape[1]
 
-    index = faiss.IndexFlatL2(dimension)
+    # Inner product on normalized vectors = cosine similarity
+    index = faiss.IndexFlatIP(dimension)
+
     index.add(embeddings)
 
     return index
 
 
-def search_chunks(question, index, chunks, top_k=3):
-    question_embedding = model.encode([question])
+def search_chunks(question, index, chunks, top_k=5):
+
+    if index is None or index.ntotal == 0:
+        return []
+
+    # Generate normalized question embedding
+    question_embedding = model.encode(
+        [question],
+        normalize_embeddings=True,
+        convert_to_numpy=True
+    )
 
     question_embedding = np.array(
         question_embedding,
         dtype="float32"
     )
 
-    distances, indices = index.search(question_embedding, top_k)
+    # Retrieve the most relevant chunks
+    actual_k = min(top_k, index.ntotal)
+
+    scores, indices = index.search(
+        question_embedding,
+        actual_k
+    )
 
     results = []
 
