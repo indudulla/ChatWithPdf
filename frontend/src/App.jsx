@@ -1,6 +1,10 @@
 import { useState } from "react";
 import "./App.css";
 
+// Backend URL
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "http://127.0.0.1:8000";
+
 function App() {
   const [file, setFile] = useState(null);
   const [result, setResult] = useState(null);
@@ -30,7 +34,7 @@ function App() {
 
     try {
       const response = await fetch(
-        "http://127.0.0.1:8000/upload-pdf",
+        `${API_BASE_URL}/upload-pdf`,
         {
           method: "POST",
           body: formData,
@@ -69,7 +73,7 @@ function App() {
 
     try {
       const response = await fetch(
-        "http://127.0.0.1:8000/ask",
+        `${API_BASE_URL}/ask`,
         {
           method: "POST",
           headers: {
