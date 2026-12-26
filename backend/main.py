@@ -21,6 +21,7 @@ app = FastAPI()
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173"],
+    allow_origin_regex=r"https://.*\.vercel\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -176,7 +177,6 @@ async def ask_question(request: QuestionRequest):
             "question": question,
             "answer": answer,
             "source_pages": source_pages,
-
             "sources": [
                 {
                     "page": chunk["page"],
